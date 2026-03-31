@@ -15,23 +15,33 @@ function maskValue(key: string, val: string): string {
 export async function integrationsHubRoutes(app: FastifyInstance) {
   app.addHook('onRequest', async (req, reply) => app.authenticate(req, reply));
 
-  // GET all integrations (with masked creds)
+  // GET all integrations
   app.get('/', async (_req, reply) => {
     const rows = await query(`
       SELECT service, label, is_active, last_tested, test_result, updated_at,
         credentials::text as raw_creds
       FROM integration_credentials ORDER BY service
     `);
-    // Mask sensitive values
+    // Return: real non-sensitive values visible, sensitive fields returned as masked
+    // but ALSO return a credentialStatus map so frontend knows what's set
     const safe = (rows as any[]).map(r => {
       const creds = typeof r.raw_creds === 'string' ? JSON.parse(r.raw_creds) : r.raw_creds ?? {};
       const masked: Record<string,string> = {};
+      const credentialStatus: Record<string, boolean> = {}; // true = has value
       for (const [k, v] of Object.entries(creds)) {
-        masked[k] = maskValue(k, String(v ?? ''));
+        const strVal = String(v ?? '');
+        credentialStatus[k] = strVal.length > 0;
+        masked[k] = maskValue(k, strVal);
       }
-      return { service: r.service, label: r.label, is_active: r.is_active,
+      const hasAnyCreds = Object.values(credentialStatus).some(Boolean);
+      return {
+        service: r.service, label: r.label, is_active: r.is_active,
         last_tested: r.last_tested, test_result: r.test_result,
-        updated_at: r.updated_at, credentials: masked };
+        updated_at: r.updated_at,
+        credentials: masked,          // masked for display
+        credentialStatus,             // true/false per field
+        hasCredentials: hasAnyCreds,  // quick check if anything is set
+      };
     });
     return reply.send(safe);
   });
